@@ -56,8 +56,18 @@ public class PlaybackManager : MonoBehaviour
 
     #region Unity Event Functions
 
+    private static PlaybackManager? _instance;
+
     private void Start()
     {
+        if (_instance != null && _instance != this)
+        {
+            _loggingService.Warn("Duplicate PlaybackManager found, destroying the new one");
+            Destroy(gameObject);
+            return;
+        }
+
+        _instance = this;
         BSEvents.gameSceneActive += GameSceneActive;
         BSEvents.gameSceneLoaded += GameSceneLoaded;
         BSEvents.lateMenuSceneLoadedFresh += OnMenuSceneLoadedFresh;
@@ -66,12 +76,16 @@ public class PlaybackManager : MonoBehaviour
         BSEvents.songUnpaused += ResumeVideo;
         VideoLoader.ConfigChanged += OnConfigChanged;
         Events.DifficultySelected += DifficultySelected;
+        SceneManager.sceneLoaded += SceneManagerSceneLoaded;
     }
 
     private void OnDestroy()
     {
         if (_videoPlayer != null)
             _videoPlayer.Shutdown(FrameReady, OnPrepareComplete, VideoPlayerErrorReceived);
+
+        if (_instance == this)
+            _instance = null;
 
         BSEvents.gameSceneActive -= GameSceneActive;
         BSEvents.gameSceneLoaded -= GameSceneLoaded;
@@ -81,6 +95,23 @@ public class PlaybackManager : MonoBehaviour
         BSEvents.songUnpaused -= ResumeVideo;
         VideoLoader.ConfigChanged -= OnConfigChanged;
         Events.DifficultySelected -= DifficultySelected;
+        SceneManager.sceneLoaded -= SceneManagerSceneLoaded;
+    }
+
+    private void SceneManagerSceneLoaded(UnityEngine.SceneManagement.Scene scene, LoadSceneMode mode)
+    {
+        if (_instance != this || this == null || gameObject == null || transform.parent != null) return;
+        if (!scene.IsValid() || !scene.isLoaded || gameObject.scene == scene) return;
+        if (!scene.name.Contains("Environment") || scene.name.Contains("Menu")) return;
+
+        _loggingService.Debug(
+            $"Environment scene loaded: {scene.name} (active {SceneManager.GetActiveScene().name}, levelDataSet {BS_Utils.Plugin.LevelData.IsSet})");
+
+        // Only move into the gameplay environment scene, never into the menu's preview environment scenes.
+        if (!BS_Utils.Plugin.LevelData.IsSet) return;
+
+        _loggingService.Info("Moving to environment scene " + scene.name);
+        SceneManager.MoveGameObjectToScene(gameObject, scene);
     }
 
     #endregion
@@ -230,7 +261,8 @@ public class PlaybackManager : MonoBehaviour
             var sceneName = TheaterFileHelpers.GetEnvironmentSceneName(
                 BS_Utils.Plugin.LevelData.GameplayCoreSceneSetupData.targetEnvironmentInfo);
             var scene = SceneManager.GetSceneByName(sceneName);
-            SceneManager.MoveGameObjectToScene(gameObject, scene);
+            if (scene.IsValid() && scene.isLoaded && transform.parent == null)
+                SceneManager.MoveGameObjectToScene(gameObject, scene);
         }
 
         _activeScene = Scene.SoloGameplay;
