@@ -106,17 +106,25 @@ public class EnvironmentManipulator : IInitializable
     private void SceneChanged(UnityEngine.SceneManagement.Scene arg0, UnityEngine.SceneManagement.Scene arg1)
     {
         _loggingService.Debug($"Scene changed from {arg0.name} to {arg1.name}");
-        
-        // Prevent _playbackManager from being unloaded on scene change. Should fix BeatSaberTheater from breaking
-        // after playing a multiplayer map
-        Object.DontDestroyOnLoad(_playbackManager);
 
-        var sceneName = arg1.name;
+        var sceneName = arg1.name ?? string.Empty;
+
+        // Prevent _playbackManager from being unloaded on scene change. Should fix BeatSaberTheater from breaking
+        // after playing a multiplayer map. Do not pull it out of a gameplay environment scene while it is there,
+        // because Chroma needs to find the screen in that scene. Move it back when entering a menu scene.
+        var currentSceneName = string.Empty;
+        if (_playbackManager != null && _playbackManager.gameObject != null)
+            currentSceneName = _playbackManager.gameObject.scene.name ?? string.Empty;
+        var inEnvironmentScene = currentSceneName.Contains("Environment") && !currentSceneName.Contains("Menu");
+        if (_playbackManager != null && (!inEnvironmentScene || sceneName.Contains("Menu")))
+            Object.DontDestroyOnLoad(_playbackManager);
+
         switch (sceneName)
         {
             case "BeatmapLevelEditorWorldUi":
                 Reset();
-                _playbackManager.GameSceneLoaded();
+                if (_playbackManager != null)
+                    _playbackManager.GameSceneLoaded();
                 break;
             case "MainMenu" or "PCInit" or "EmptyTransition":
                 Reset();
@@ -134,6 +142,12 @@ public class EnvironmentManipulator : IInitializable
 
     public void ModifyGameScene(VideoConfig? videoConfig)
     {
+        if (_playbackManager == null)
+        {
+            _loggingService.Error("PlaybackManager is null; skipping game scene modification");
+            return;
+        }
+
         // Move back to the DontDestroyOnLoad scene
         Object.DontDestroyOnLoad(_playbackManager);
 
@@ -872,8 +886,8 @@ public class EnvironmentManipulator : IInitializable
             glowLine.transform.localPosition = new Vector3(localPos.x, localPos.y + coneOffset, localPos.z);
         }
 
-        var oddCones = EnvironmentObjects.Where(x =>
-            x.name == "Cone (1)" && x.transform.parent.name == "ConeRing(Clone)" && x.activeInHierarchy);
+        var oddCones =
+            EnvironmentObjects.Where(x => x.name == "Cone (1)" && x.transform.parent.name == "ConeRing(Clone)" && x.activeInHierarchy);
         foreach (var glowLine in oddCones)
         {
             var localPos = glowLine.transform.localPosition;
